@@ -1,6 +1,7 @@
 import logging
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Dict, Literal
+from typing import Any, Literal
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ImageContent, TextContent
@@ -9,15 +10,20 @@ from .freecad_client import FreeCADConnection
 from .operations import (
     create_document_operation,
     create_object_operation,
+    create_spatial_comment_operation,
     delete_object_operation,
+    delete_spatial_comment_operation,
     edit_object_operation,
     execute_code_operation,
+    get_current_selection_anchor_operation,
     get_object_operation,
     get_objects_operation,
     get_parts_list_operation,
     get_view_operation,
     insert_part_from_library_operation,
     list_documents_operation,
+    list_spatial_comments_operation,
+    propose_spatial_comment_resolution_operation,
     run_fem_analysis_operation,
 )
 from .prompt_text import ASSET_CREATION_STRATEGY
@@ -33,17 +39,9 @@ state = ServerState()
 
 
 @asynccontextmanager
-async def server_lifespan(server: FastMCP) -> AsyncIterator[Dict[str, Any]]:
+async def server_lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
     try:
         logger.info("FreeCADMCP server starting up")
-        try:
-            _ = get_freecad_connection()
-            logger.info("Successfully connected to FreeCAD on startup")
-        except Exception as e:
-            logger.warning(f"Could not connect to FreeCAD on startup: {str(e)}")
-            logger.warning(
-                "Make sure the FreeCAD addon is running before using FreeCAD resources or tools"
-            )
         yield {}
     finally:
         if state.freecad_connection:
@@ -101,7 +99,7 @@ def create_object(
     obj_type: str,
     obj_name: str,
     analysis_name: str | None = None,
-    obj_properties: dict[str, Any] = None,
+    obj_properties: dict[str, Any] | None = None,
 ) -> list[TextContent | ImageContent]:
     """Create a new object in FreeCAD.
     Object type is starts with "Part::" or "Draft::" or "PartDesign::" or "Fem::".
@@ -255,7 +253,9 @@ def edit_object(
 
 
 @mcp.tool()
-def delete_object(ctx: Context, doc_name: str, obj_name: str) -> list[TextContent | ImageContent]:
+def delete_object(
+    ctx: Context, doc_name: str, obj_name: str
+) -> list[TextContent | ImageContent]:
     """Delete an object in FreeCAD.
 
     Args:
@@ -283,13 +283,25 @@ def execute_code(ctx: Context, code: str) -> list[TextContent | ImageContent]:
     Returns:
         A message indicating the success or failure of the code execution, the output of the code execution, and a screenshot of the object.
     """
-    return execute_code_operation(get_freecad_connection(), state.only_text_feedback, code)
+    return execute_code_operation(
+        get_freecad_connection(), state.only_text_feedback, code
+    )
 
 
 @mcp.tool()
 def get_view(
     ctx: Context,
-    view_name: Literal["Isometric", "Front", "Top", "Right", "Back", "Left", "Bottom", "Dimetric", "Trimetric"],
+    view_name: Literal[
+        "Isometric",
+        "Front",
+        "Top",
+        "Right",
+        "Back",
+        "Left",
+        "Bottom",
+        "Dimetric",
+        "Trimetric",
+    ],
     width: int | None = None,
     height: int | None = None,
     focus_object: str | None = None,
@@ -315,11 +327,15 @@ def get_view(
     Returns:
         A screenshot of the active view.
     """
-    return get_view_operation(get_freecad_connection(), view_name, width, height, focus_object)
+    return get_view_operation(
+        get_freecad_connection(), view_name, width, height, focus_object
+    )
 
 
 @mcp.tool()
-def insert_part_from_library(ctx: Context, relative_path: str) -> list[TextContent | ImageContent]:
+def insert_part_from_library(
+    ctx: Context, relative_path: str
+) -> list[TextContent | ImageContent]:
     """Insert a part from the parts library addon.
 
     Args:
@@ -346,11 +362,15 @@ def get_objects(ctx: Context, doc_name: str) -> list[TextContent | ImageContent]
     Returns:
         A list of objects in the document and a screenshot of the document.
     """
-    return get_objects_operation(get_freecad_connection(), state.only_text_feedback, doc_name)
+    return get_objects_operation(
+        get_freecad_connection(), state.only_text_feedback, doc_name
+    )
 
 
 @mcp.tool()
-def get_object(ctx: Context, doc_name: str, obj_name: str) -> list[TextContent | ImageContent]:
+def get_object(
+    ctx: Context, doc_name: str, obj_name: str
+) -> list[TextContent | ImageContent]:
     """Get an object from a document.
     You can use this tool to get the properties of an object to see what you can check or edit.
 
@@ -371,8 +391,7 @@ def get_object(ctx: Context, doc_name: str, obj_name: str) -> list[TextContent |
 
 @mcp.tool()
 def get_parts_list(ctx: Context) -> list[TextContent]:
-    """Get the list of parts in the parts library addon.
-    """
+    """Get the list of parts in the parts library addon."""
     return get_parts_list_operation(get_freecad_connection())
 
 
@@ -428,6 +447,87 @@ def run_fem_analysis(
     )
 
 
+@mcp.tool()
+def create_spatial_comment(
+    ctx: Context,
+    doc_name: str,
+    text: str,
+    anchor: dict[str, Any] | None = None,
+    kind: Literal["edit_request", "approval"] = "edit_request",
+    author: str = "user",
+    thread_id: str | None = None,
+    capture_thumbnail: bool = False,
+) -> list[TextContent | ImageContent]:
+    """Create spatial feedback in FreeCAD.
+
+    If anchor is omitted, the current FreeCAD selection is used. Anchors may target
+    a point, object, or subelement such as Face1/Edge2/Vertex3.
+    """
+    return create_spatial_comment_operation(
+        get_freecad_connection(),
+        state.only_text_feedback,
+        doc_name,
+        text,
+        anchor,
+        kind,
+        author,
+        thread_id,
+        capture_thumbnail,
+    )
+
+
+@mcp.tool()
+def list_spatial_comments(
+    ctx: Context,
+    doc_name: str,
+    status: Literal["open", "resolution_proposed", "resolved"] | None = None,
+    object_name: str | None = None,
+    include_resolved: bool = False,
+    thread_id: str | None = None,
+) -> list[TextContent]:
+    """List spatial feedback comments for a FreeCAD document."""
+    return list_spatial_comments_operation(
+        get_freecad_connection(),
+        doc_name,
+        status,
+        object_name,
+        include_resolved,
+        thread_id,
+    )
+
+
+@mcp.tool()
+def propose_spatial_comment_resolution(
+    ctx: Context,
+    doc_name: str,
+    comment_id: str,
+    resolution_note: str,
+) -> list[TextContent]:
+    """Mark a comment as resolution_proposed. A user must confirm final resolution in FreeCAD."""
+    return propose_spatial_comment_resolution_operation(
+        get_freecad_connection(),
+        doc_name,
+        comment_id,
+        resolution_note,
+    )
+
+
+@mcp.tool()
+def delete_spatial_comment(
+    ctx: Context, doc_name: str, comment_id: str
+) -> list[TextContent]:
+    """Delete a spatial feedback comment."""
+    return delete_spatial_comment_operation(
+        get_freecad_connection(), doc_name, comment_id
+    )
+
+
+@mcp.tool()
+def get_current_selection_anchor(ctx: Context, doc_name: str) -> list[TextContent]:
+    """Return the current FreeCAD selection as a reusable spatial comment anchor."""
+    return get_current_selection_anchor_operation(get_freecad_connection(), doc_name)
+
+
 @mcp.prompt()
 def asset_creation_strategy() -> str:
     return ASSET_CREATION_STRATEGY
@@ -455,8 +555,15 @@ def main():
     import argparse
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--only-text-feedback", action="store_true", help="Only return text feedback")
-    parser.add_argument("--host", type=_validate_host, default="localhost", help="Host address of the FreeCAD RPC server to connect to (default: localhost)")
+    parser.add_argument(
+        "--only-text-feedback", action="store_true", help="Only return text feedback"
+    )
+    parser.add_argument(
+        "--host",
+        type=_validate_host,
+        default="localhost",
+        help="Host address of the FreeCAD RPC server to connect to (default: localhost)",
+    )
     args = parser.parse_args()
     state.only_text_feedback = args.only_text_feedback
     state.rpc_host = args.host

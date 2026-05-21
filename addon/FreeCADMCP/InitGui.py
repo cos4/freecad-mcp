@@ -1,9 +1,19 @@
-class FreeCADMCPAddonWorkbench(Workbench):
+import FreeCAD
+import FreeCADGui as Gui
+from PySide import QtCore
+
+try:
+    _WorkbenchBase = Workbench
+except NameError:
+    _WorkbenchBase = Gui.Workbench
+
+
+class FreeCADMCPAddonWorkbench(_WorkbenchBase):
     MenuText = "MCP Addon"
     ToolTip = "Addon for MCP Communication"
 
     def Initialize(self):
-        from rpc_server import rpc_server
+        from rpc_server import rpc_server  # noqa: F401
 
         commands = [
             "Start_RPC_Server",
@@ -11,6 +21,9 @@ class FreeCADMCPAddonWorkbench(Workbench):
             "Toggle_Auto_Start",
             "Toggle_Remote_Connections",
             "Configure_Allowed_IPs",
+            "Add_Spatial_Comment",
+            "Sync_Spatial_Comments",
+            "Confirm_Spatial_Comment_Resolution",
         ]
         self.appendToolbar("FreeCAD MCP", commands)
         self.appendMenu("FreeCAD MCP", commands)
@@ -44,7 +57,5 @@ def _auto_start_mcp():
     except Exception as e:
         FreeCAD.Console.PrintWarning(f"[MCP] Auto-start failed: {e}\n")
 
-
-from PySide import QtCore
 
 QtCore.QTimer.singleShot(0, _auto_start_mcp)

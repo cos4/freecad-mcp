@@ -1,6 +1,6 @@
 import logging
 import xmlrpc.client
-from typing import Any
+from typing import Any, cast
 
 
 logger = logging.getLogger("FreeCADMCPserver")
@@ -29,7 +29,9 @@ else:
 
 class FreeCADConnection:
     def __init__(self, host: str = "localhost", port: int = 9875):
-        self.server = xmlrpc.client.ServerProxy(f"http://{host}:{port}", allow_none=True)
+        self.server = xmlrpc.client.ServerProxy(
+            f"http://{host}:{port}", allow_none=True
+        )
 
     def disconnect(self) -> None:
         # Transport.close() clears cached HTTP connections if one was opened.
@@ -39,25 +41,29 @@ class FreeCADConnection:
             close()
 
     def ping(self) -> bool:
-        return self.server.ping()
+        return cast(bool, self.server.ping())
 
     def create_document(self, name: str) -> dict[str, Any]:
-        return self.server.create_document(name)
+        return cast(dict[str, Any], self.server.create_document(name))
 
     def create_object(self, doc_name: str, obj_data: dict[str, Any]) -> dict[str, Any]:
-        return self.server.create_object(doc_name, obj_data)
+        return cast(dict[str, Any], self.server.create_object(doc_name, obj_data))
 
-    def edit_object(self, doc_name: str, obj_name: str, obj_data: dict[str, Any]) -> dict[str, Any]:
-        return self.server.edit_object(doc_name, obj_name, obj_data)
+    def edit_object(
+        self, doc_name: str, obj_name: str, obj_data: dict[str, Any]
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any], self.server.edit_object(doc_name, obj_name, obj_data)
+        )
 
     def delete_object(self, doc_name: str, obj_name: str) -> dict[str, Any]:
-        return self.server.delete_object(doc_name, obj_name)
+        return cast(dict[str, Any], self.server.delete_object(doc_name, obj_name))
 
     def insert_part_from_library(self, relative_path: str) -> dict[str, Any]:
-        return self.server.insert_part_from_library(relative_path)
+        return cast(dict[str, Any], self.server.insert_part_from_library(relative_path))
 
     def execute_code(self, code: str) -> dict[str, Any]:
-        return self.server.execute_code(code)
+        return cast(dict[str, Any], self.server.execute_code(code))
 
     def get_active_screenshot(
         self,
@@ -67,27 +73,75 @@ class FreeCADConnection:
         focus_object: str | None = None,
     ) -> str | None:
         try:
-            result = self.server.execute_code(_SCREENSHOT_SUPPORT_CHECK)
-            if not result.get("success", False) or "Current view does not support screenshots" in result.get("message", ""):
-                logger.info("Screenshot unavailable in current view (likely Spreadsheet or TechDraw view)")
+            result = cast(
+                dict[str, Any], self.server.execute_code(_SCREENSHOT_SUPPORT_CHECK)
+            )
+            if not result.get(
+                "success", False
+            ) or "Current view does not support screenshots" in result.get(
+                "message", ""
+            ):
+                logger.info(
+                    "Screenshot unavailable in current view (likely Spreadsheet or TechDraw view)"
+                )
                 return None
 
-            return self.server.get_active_screenshot(view_name, width, height, focus_object)
+            return cast(
+                str | None,
+                self.server.get_active_screenshot(
+                    view_name, width, height, focus_object
+                ),
+            )
         except Exception as e:
             logger.error(f"Error getting screenshot: {e}")
             return None
 
     def get_objects(self, doc_name: str) -> list[dict[str, Any]]:
-        return self.server.get_objects(doc_name)
+        return cast(list[dict[str, Any]], self.server.get_objects(doc_name))
 
     def get_object(self, doc_name: str, obj_name: str) -> dict[str, Any]:
-        return self.server.get_object(doc_name, obj_name)
+        return cast(dict[str, Any], self.server.get_object(doc_name, obj_name))
 
     def get_parts_list(self) -> list[str]:
-        return self.server.get_parts_list()
+        return cast(list[str], self.server.get_parts_list())
 
     def list_documents(self) -> list[str]:
-        return self.server.list_documents()
+        return cast(list[str], self.server.list_documents())
 
-    def run_fem_analysis(self, doc_name: str, analysis_name: str, timeout: int = 600) -> dict[str, Any]:
-        return self.server.run_fem_analysis(doc_name, analysis_name, timeout)
+    def create_spatial_comment(
+        self, doc_name: str, comment_data: dict[str, Any]
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any], self.server.create_spatial_comment(doc_name, comment_data)
+        )
+
+    def list_spatial_comments(
+        self, doc_name: str, filters: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any], self.server.list_spatial_comments(doc_name, filters or {})
+        )
+
+    def update_spatial_comment(
+        self, doc_name: str, comment_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self.server.update_spatial_comment(doc_name, comment_id, patch),
+        )
+
+    def delete_spatial_comment(self, doc_name: str, comment_id: str) -> dict[str, Any]:
+        return cast(
+            dict[str, Any], self.server.delete_spatial_comment(doc_name, comment_id)
+        )
+
+    def get_current_selection_anchor(self, doc_name: str) -> dict[str, Any]:
+        return cast(dict[str, Any], self.server.get_current_selection_anchor(doc_name))
+
+    def run_fem_analysis(
+        self, doc_name: str, analysis_name: str, timeout: int = 600
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self.server.run_fem_analysis(doc_name, analysis_name, timeout),
+        )

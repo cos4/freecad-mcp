@@ -19,6 +19,17 @@ from xmlrpc.server import SimpleXMLRPCServer
 
 from PySide import QtCore, QtWidgets
 
+from .comments import (
+    anchor_from_selection,
+    confirm_comment_resolution as comments_confirm_comment_resolution,
+    create_comment as comments_create_comment,
+    delete_comment as comments_delete_comment,
+    is_marker_delete_sync_suppressed,
+    list_comments as comments_list_comments,
+    render_comment_markers,
+    sidecar_path_for_doc,
+    update_comment as comments_update_comment,
+)
 from .parts_library import get_parts_list, insert_part_from_library
 from .serialize import serialize_object
 
@@ -68,6 +79,7 @@ def save_settings(settings):
 
 # --- IP-filtered XML-RPC server ---
 
+
 class FilteredXMLRPCServer(SimpleXMLRPCServer):
     """XML-RPC server that filters connections by allowed IP addresses/subnets."""
 
@@ -84,9 +96,7 @@ class FilteredXMLRPCServer(SimpleXMLRPCServer):
                     return True
         except ValueError:
             pass
-        FreeCAD.Console.PrintWarning(
-            f"MCP RPC: Rejected connection from {client_ip}\n"
-        )
+        FreeCAD.Console.PrintWarning(f"MCP RPC: Rejected connection from {client_ip}\n")
         return False
 
 
@@ -134,6 +144,7 @@ def _parse_allowed_ips(allowed_ips_str):
     for msg in errors:
         FreeCAD.Console.PrintWarning(f"MCP RPC: {msg}, skipping\n")
     return [ipaddress.ip_network(entry, strict=False) for entry in valid]
+
 
 # GUI task queue
 rpc_request_queue = queue.Queue()
@@ -276,19 +287,29 @@ def set_object_property(
                         if ref_obj:
                             refs.append((ref_obj, face))
                         else:
-                            raise ValueError(f"Referenced object '{ref_name}' not found.")
+                            raise ValueError(
+                                f"Referenced object '{ref_name}' not found."
+                            )
                     setattr(obj, prop, refs)
 
                 else:
                     setattr(obj, prop, val)
             # ShapeColor is a property of the ViewObject
             elif prop == "ShapeColor" and isinstance(val, (list, tuple)):
-                setattr(obj.ViewObject, prop, (float(val[0]), float(val[1]), float(val[2]), float(val[3])))
+                setattr(
+                    obj.ViewObject,
+                    prop,
+                    (float(val[0]), float(val[1]), float(val[2]), float(val[3])),
+                )
 
             elif prop == "ViewObject" and isinstance(val, dict):
                 for k, v in val.items():
                     if k == "ShapeColor":
-                        setattr(obj.ViewObject, k, (float(v[0]), float(v[1]), float(v[2]), float(v[3])))
+                        setattr(
+                            obj.ViewObject,
+                            k,
+                            (float(v[0]), float(v[1]), float(v[2]), float(v[3])),
+                        )
                     else:
                         setattr(obj.ViewObject, k, v)
 
@@ -301,6 +322,7 @@ def set_object_property(
 
 class FreeCADRPC:
     """RPC server for FreeCAD"""
+
     TIMEOUT = 10
 
     def ping(self):
@@ -328,7 +350,9 @@ class FreeCADRPC:
         else:
             return {"success": False, "error": res}
 
-    def edit_object(self, doc_name: str, obj_name: str, properties: dict[str, Any]) -> dict[str, Any]:
+    def edit_object(
+        self, doc_name: str, obj_name: str, properties: dict[str, Any]
+    ) -> dict[str, Any]:
         obj = Object(
             name=obj_name,
             properties=properties.get("Properties", {}),
@@ -348,23 +372,86 @@ class FreeCADRPC:
         else:
             return {"success": False, "error": res}
 
-    def run_fem_analysis(self, doc_name: str, analysis_name: str, timeout: int = 600) -> dict[str, Any]:
+    def create_spatial_comment(
+        self, doc_name: str, comment_data: dict[str, Any]
+    ) -> dict[str, Any]:
+        rpc_request_queue.put(
+            lambda: self._create_spatial_comment_gui(doc_name, comment_data)
+        )
+        try:
+            res = rpc_response_queue.get(timeout=self.TIMEOUT)
+        except queue.Empty:
+            return {"success": False, "error": "create_spatial_comment timed out"}
+        return res if isinstance(res, dict) else {"success": False, "error": str(res)}
+
+    def list_spatial_comments(
+        self, doc_name: str, filters: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        doc = FreeCAD.getDocument(doc_name)
+        if not doc:
+            return {"success": False, "error": f"Document '{doc_name}' not found."}
+        return {
+            "success": True,
+            "document": doc_name,
+            "sidecar_path": sidecar_path_for_doc(doc),
+            "comments": comments_list_comments(doc, filters),
+        }
+
+    def update_spatial_comment(
+        self, doc_name: str, comment_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any]:
+        rpc_request_queue.put(
+            lambda: self._update_spatial_comment_gui(doc_name, comment_id, patch)
+        )
+        try:
+            res = rpc_response_queue.get(timeout=self.TIMEOUT)
+        except queue.Empty:
+            return {"success": False, "error": "update_spatial_comment timed out"}
+        return res if isinstance(res, dict) else {"success": False, "error": str(res)}
+
+    def delete_spatial_comment(self, doc_name: str, comment_id: str) -> dict[str, Any]:
+        rpc_request_queue.put(
+            lambda: self._delete_spatial_comment_gui(doc_name, comment_id)
+        )
+        try:
+            res = rpc_response_queue.get(timeout=self.TIMEOUT)
+        except queue.Empty:
+            return {"success": False, "error": "delete_spatial_comment timed out"}
+        return res if isinstance(res, dict) else {"success": False, "error": str(res)}
+
+    def get_current_selection_anchor(self, doc_name: str) -> dict[str, Any]:
+        rpc_request_queue.put(lambda: self._get_current_selection_anchor_gui(doc_name))
+        try:
+            res = rpc_response_queue.get(timeout=self.TIMEOUT)
+        except queue.Empty:
+            return {"success": False, "error": "get_current_selection_anchor timed out"}
+        return res if isinstance(res, dict) else {"success": False, "error": str(res)}
+
+    def run_fem_analysis(
+        self, doc_name: str, analysis_name: str, timeout: int = 600
+    ) -> dict[str, Any]:
         """Run the CalculiX solver on an existing Fem::FemAnalysis and return summary results."""
         try:
             timeout_s = int(timeout)
         except (TypeError, ValueError):
             return {"success": False, "error": f"invalid timeout: {timeout!r}"}
-        rpc_request_queue.put(lambda: self._run_fem_analysis_gui(doc_name, analysis_name))
+        rpc_request_queue.put(
+            lambda: self._run_fem_analysis_gui(doc_name, analysis_name)
+        )
         try:
             res = rpc_response_queue.get(timeout=timeout_s)
         except queue.Empty:
-            return {"success": False, "error": f"solver did not return within {timeout_s}s (still running on the GUI thread)"}
+            return {
+                "success": False,
+                "error": f"solver did not return within {timeout_s}s (still running on the GUI thread)",
+            }
         if isinstance(res, dict):
             return res
         return {"success": False, "error": str(res)}
 
     def execute_code(self, code: str) -> dict[str, Any]:
         output_buffer = io.StringIO()
+
         def task():
             try:
                 with contextlib.redirect_stdout(output_buffer):
@@ -372,9 +459,7 @@ class FreeCADRPC:
                 FreeCAD.Console.PrintMessage("Python code executed successfully.\n")
                 return True
             except Exception as e:
-                FreeCAD.Console.PrintError(
-                    f"Error executing Python code: {e}\n"
-                )
+                FreeCAD.Console.PrintError(f"Error executing Python code: {e}\n")
                 return f"Error executing Python code: {e}\n"
 
         rpc_request_queue.put(task)
@@ -382,7 +467,8 @@ class FreeCADRPC:
         if res is True:
             return {
                 "success": True,
-                "message": "Python code execution scheduled. \nOutput: " + output_buffer.getvalue()
+                "message": "Python code execution scheduled. \nOutput: "
+                + output_buffer.getvalue(),
             }
         else:
             return {"success": False, "error": res}
@@ -419,12 +505,19 @@ class FreeCADRPC:
     def get_parts_list(self):
         return get_parts_list()
 
-    def get_active_screenshot(self, view_name: str = "Isometric", width: int | None = None, height: int | None = None, focus_object: str | None = None) -> str:
+    def get_active_screenshot(
+        self,
+        view_name: str = "Isometric",
+        width: int | None = None,
+        height: int | None = None,
+        focus_object: str | None = None,
+    ) -> str:
         """Get a screenshot of the active view.
-        
+
         Returns a base64-encoded string of the screenshot or None if a screenshot
         cannot be captured (e.g., when in TechDraw or Spreadsheet view).
         """
+
         # First check if the active view supports screenshots
         def check_view_supports_screenshots():
             try:
@@ -432,27 +525,31 @@ class FreeCADRPC:
                 if active_view is None:
                     FreeCAD.Console.PrintWarning("No active view available\n")
                     return False
-                
+
                 view_type = type(active_view).__name__
-                has_save_image = hasattr(active_view, 'saveImage')
-                FreeCAD.Console.PrintMessage(f"View type: {view_type}, Has saveImage: {has_save_image}\n")
+                has_save_image = hasattr(active_view, "saveImage")
+                FreeCAD.Console.PrintMessage(
+                    f"View type: {view_type}, Has saveImage: {has_save_image}\n"
+                )
                 return has_save_image
             except Exception as e:
                 FreeCAD.Console.PrintError(f"Error checking view capabilities: {e}\n")
                 return False
-                
+
         rpc_request_queue.put(check_view_supports_screenshots)
         supports_screenshots = rpc_response_queue.get(timeout=self.TIMEOUT)
-        
+
         if not supports_screenshots:
             FreeCAD.Console.PrintWarning("Current view does not support screenshots\n")
             return None
-            
+
         # If view supports screenshots, proceed with capture
         fd, tmp_path = tempfile.mkstemp(suffix=".png")
         os.close(fd)
         rpc_request_queue.put(
-            lambda: self._save_active_screenshot(tmp_path, view_name, width, height, focus_object)
+            lambda: self._save_active_screenshot(
+                tmp_path, view_name, width, height, focus_object
+            )
         )
         res = rpc_response_queue.get(timeout=self.TIMEOUT)
         if res is True:
@@ -476,30 +573,116 @@ class FreeCADRPC:
         FreeCAD.Console.PrintMessage(f"Document '{name}' created via RPC.\n")
         return True
 
+    def _create_spatial_comment_gui(
+        self, doc_name: str, comment_data: dict[str, Any]
+    ) -> dict[str, Any]:
+        doc = FreeCAD.getDocument(doc_name)
+        if not doc:
+            return {"success": False, "error": f"Document '{doc_name}' not found."}
+        try:
+            comment = comments_create_comment(doc, comment_data)
+            render_comment_markers(doc)
+            FreeCAD.Console.PrintMessage(
+                f"MCP spatial comment created: {comment['id']}\n"
+            )
+            return {
+                "success": True,
+                "comment": comment,
+                "sidecar_path": sidecar_path_for_doc(doc),
+            }
+        except Exception as e:
+            return {"success": False, "error": f"{type(e).__name__}: {e}"}
+
+    def _update_spatial_comment_gui(
+        self, doc_name: str, comment_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any]:
+        doc = FreeCAD.getDocument(doc_name)
+        if not doc:
+            return {"success": False, "error": f"Document '{doc_name}' not found."}
+        try:
+            comment = comments_update_comment(doc, comment_id, patch)
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+        if not comment:
+            return {"success": False, "error": f"Comment '{comment_id}' not found."}
+        render_comment_markers(doc)
+        return {"success": True, "comment": comment}
+
+    def _confirm_spatial_comment_resolution_gui(
+        self,
+        doc_name: str,
+        comment_id: str,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        doc = FreeCAD.getDocument(doc_name)
+        if not doc:
+            return {"success": False, "error": f"Document '{doc_name}' not found."}
+        comment = comments_confirm_comment_resolution(doc, comment_id, note)
+        if not comment:
+            return {"success": False, "error": f"Comment '{comment_id}' not found."}
+        render_comment_markers(doc)
+        return {"success": True, "comment": comment}
+
+    def _delete_spatial_comment_gui(
+        self, doc_name: str, comment_id: str
+    ) -> dict[str, Any]:
+        doc = FreeCAD.getDocument(doc_name)
+        if not doc:
+            return {"success": False, "error": f"Document '{doc_name}' not found."}
+        deleted = comments_delete_comment(doc, comment_id)
+        render_comment_markers(doc)
+        return {"success": deleted, "comment_id": comment_id}
+
+    def _get_current_selection_anchor_gui(self, doc_name: str) -> dict[str, Any]:
+        doc = FreeCAD.getDocument(doc_name)
+        if not doc:
+            return {"success": False, "error": f"Document '{doc_name}' not found."}
+        try:
+            return {"success": True, "anchor": anchor_from_selection(doc)}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
     def _create_object_gui(self, doc_name, obj: Object):
         doc = FreeCAD.getDocument(doc_name)
         if doc:
             try:
                 if obj.type == "Fem::FemMeshGmsh" and obj.analysis:
                     from femmesh.gmshtools import GmshTools
-                    res = getattr(doc, obj.analysis).addObject(ObjectsFem.makeMeshGmsh(doc, obj.name))[0]
+
+                    res = getattr(doc, obj.analysis).addObject(
+                        ObjectsFem.makeMeshGmsh(doc, obj.name)
+                    )[0]
                     # FreeCAD 1.x renamed the Gmsh-mesh geometry link from "Part" to "Shape"
                     # and the size limits from "ElementSize{Max,Min}" to "CharacteristicLength{Max,Min}".
                     # Accept both spellings so older snippets keep working.
-                    geom_attr = "Shape" if hasattr(res, "Shape") else ("Part" if hasattr(res, "Part") else None)
+                    geom_attr = (
+                        "Shape"
+                        if hasattr(res, "Shape")
+                        else ("Part" if hasattr(res, "Part") else None)
+                    )
                     legacy_to_new = {
                         "Part": geom_attr,
                         "ElementSizeMax": "CharacteristicLengthMax",
                         "ElementSizeMin": "CharacteristicLengthMin",
                     }
-                    geom_key = "Part" if "Part" in obj.properties else ("Shape" if "Shape" in obj.properties else None)
+                    geom_key = (
+                        "Part"
+                        if "Part" in obj.properties
+                        else ("Shape" if "Shape" in obj.properties else None)
+                    )
                     if geom_key is None:
-                        raise ValueError("'Part' (or 'Shape') property not found in properties.")
+                        raise ValueError(
+                            "'Part' (or 'Shape') property not found in properties."
+                        )
                     target_obj = doc.getObject(obj.properties[geom_key])
                     if target_obj is None:
-                        raise ValueError(f"Referenced object '{obj.properties[geom_key]}' not found.")
+                        raise ValueError(
+                            f"Referenced object '{obj.properties[geom_key]}' not found."
+                        )
                     if geom_attr is None:
-                        raise ValueError("Mesh object has neither 'Shape' nor 'Part' property.")
+                        raise ValueError(
+                            "Mesh object has neither 'Shape' nor 'Part' property."
+                        )
                     setattr(res, geom_attr, target_obj)
                     del obj.properties[geom_key]
 
@@ -521,7 +704,9 @@ class FreeCADRPC:
                     }
                     obj_type_short = obj.type.split("::")[1]
                     method_name = "make" + obj_type_short
-                    make_method = fem_make_methods.get(obj_type_short, getattr(ObjectsFem, method_name, None))
+                    make_method = fem_make_methods.get(
+                        obj_type_short, getattr(ObjectsFem, method_name, None)
+                    )
 
                     if callable(make_method):
                         res = make_method(doc, obj.name)
@@ -530,7 +715,9 @@ class FreeCADRPC:
                             f"FEM object '{res.Name}' created with '{method_name}'.\n"
                         )
                     else:
-                        raise ValueError(f"No creation method '{method_name}' found in ObjectsFem.")
+                        raise ValueError(
+                            f"No creation method '{method_name}' found in ObjectsFem."
+                        )
                     if obj.type != "Fem::AnalysisPython" and obj.analysis:
                         getattr(doc, obj.analysis).addObject(res)
                 else:
@@ -539,7 +726,7 @@ class FreeCADRPC:
                     FreeCAD.Console.PrintMessage(
                         f"{res.TypeId} '{res.Name}' added to '{doc_name}' via RPC.\n"
                     )
- 
+
                 doc.recompute()
                 return True
             except Exception as e:
@@ -556,7 +743,9 @@ class FreeCADRPC:
 
         obj_ins = doc.getObject(obj.name)
         if not obj_ins:
-            FreeCAD.Console.PrintError(f"Object '{obj.name}' not found in document '{doc_name}'.\n")
+            FreeCAD.Console.PrintError(
+                f"Object '{obj.name}' not found in document '{doc_name}'.\n"
+            )
             return f"Object '{obj.name}' not found in document '{doc_name}'.\n"
 
         try:
@@ -592,9 +781,15 @@ class FreeCADRPC:
                 return {"success": False, "error": f"Document '{doc_name}' not found."}
             analysis = doc.getObject(analysis_name)
             if analysis is None:
-                return {"success": False, "error": f"Analysis '{analysis_name}' not found."}
+                return {
+                    "success": False,
+                    "error": f"Analysis '{analysis_name}' not found.",
+                }
             if analysis.TypeId not in ("Fem::FemAnalysis", "Fem::FemAnalysisPython"):
-                return {"success": False, "error": f"'{analysis_name}' is not a FEM analysis (TypeId={analysis.TypeId})."}
+                return {
+                    "success": False,
+                    "error": f"'{analysis_name}' is not a FEM analysis (TypeId={analysis.TypeId}).",
+                }
 
             solver = None
             for member in analysis.Group:
@@ -603,12 +798,14 @@ class FreeCADRPC:
                     solver = member
                     break
             if solver is None:
-                solver_factory = (
-                    getattr(ObjectsFem, "makeSolverCalculiXCcxTools", None)
-                    or getattr(ObjectsFem, "makeSolverCalculixCcxTools", None)
-                )
+                solver_factory = getattr(
+                    ObjectsFem, "makeSolverCalculiXCcxTools", None
+                ) or getattr(ObjectsFem, "makeSolverCalculixCcxTools", None)
                 if solver_factory is None:
-                    return {"success": False, "error": "ObjectsFem has no Calculix solver factory."}
+                    return {
+                        "success": False,
+                        "error": "ObjectsFem has no Calculix solver factory.",
+                    }
                 solver = solver_factory(doc, "CalculiX")
                 analysis.addObject(solver)
 
@@ -623,7 +820,11 @@ class FreeCADRPC:
 
             prereq_msg = fea.check_prerequisites()
             if prereq_msg:
-                return {"success": False, "error": f"Prerequisites failed: {prereq_msg}", "working_dir": work_dir}
+                return {
+                    "success": False,
+                    "error": f"Prerequisites failed: {prereq_msg}",
+                    "working_dir": work_dir,
+                }
 
             fea.purge_results()
             fea.run()
@@ -631,11 +832,17 @@ class FreeCADRPC:
 
             result_obj = None
             for member in analysis.Group:
-                if "Result" in getattr(member, "TypeId", "") and hasattr(member, "vonMises"):
+                if "Result" in getattr(member, "TypeId", "") and hasattr(
+                    member, "vonMises"
+                ):
                     result_obj = member
                     break
             if result_obj is None:
-                return {"success": False, "error": "Solver ran but no result object was produced.", "working_dir": work_dir}
+                return {
+                    "success": False,
+                    "error": "Solver ran but no result object was produced.",
+                    "working_dir": work_dir,
+                }
 
             # vonMises / DisplacementLengths can be None on a degenerate run.
             vm = list(getattr(result_obj, "vonMises", None) or [])
@@ -653,6 +860,7 @@ class FreeCADRPC:
             }
         except Exception as e:
             import traceback
+
             return {
                 "success": False,
                 "error": f"{type(e).__name__}: {e}",
@@ -692,9 +900,9 @@ class FreeCADRPC:
         try:
             view = FreeCADGui.ActiveDocument.ActiveView
             # Check if the view supports screenshots
-            if not hasattr(view, 'saveImage'):
+            if not hasattr(view, "saveImage"):
                 return "Current view does not support screenshots"
-                
+
             if view_name == "Isometric":
                 view.viewIsometric()
             elif view_name == "Front":
@@ -769,7 +977,9 @@ def start_rpc_server(port=9875):
     def server_loop():
         FreeCAD.Console.PrintMessage(f"RPC Server started at {host}:{port}\n")
         if remote_enabled:
-            FreeCAD.Console.PrintMessage(f"Remote connections enabled. Allowed IPs: {allowed_ips}\n")
+            FreeCAD.Console.PrintMessage(
+                f"Remote connections enabled. Allowed IPs: {allowed_ips}\n"
+            )
         rpc_server_instance.serve_forever()
 
     rpc_server_thread = threading.Thread(target=server_loop, daemon=True)
@@ -881,18 +1091,21 @@ class ConfigureAllowedIPsCommand:
                     "Invalid IP Configuration",
                     "The following errors were found:\n\n"
                     + "\n".join(f"• {e}" for e in errors)
-                    + ("\n\nOnly valid entries will be saved."
-                       if valid else "\n\nNo valid entries found. Settings not changed."),
+                    + (
+                        "\n\nOnly valid entries will be saved."
+                        if valid
+                        else "\n\nNo valid entries found. Settings not changed."
+                    ),
                 )
             if not valid:
-                FreeCAD.Console.PrintWarning("Allowed IPs not changed — no valid entries.\n")
+                FreeCAD.Console.PrintWarning(
+                    "Allowed IPs not changed — no valid entries.\n"
+                )
                 return
             normalised = ", ".join(valid)
             settings["allowed_ips"] = normalised
             save_settings(settings)
-            FreeCAD.Console.PrintMessage(
-                f"Allowed IPs updated to: {normalised}\n"
-            )
+            FreeCAD.Console.PrintMessage(f"Allowed IPs updated to: {normalised}\n")
             if rpc_server_instance:
                 FreeCAD.Console.PrintMessage(
                     "Restart the RPC server for changes to take effect.\n"
@@ -922,12 +1135,202 @@ class ToggleAutoStartCommand:
                 "MCP RPC server will start automatically on next FreeCAD launch.\n"
             )
         else:
-            FreeCAD.Console.PrintMessage(
-                "MCP RPC server auto-start disabled.\n"
-            )
+            FreeCAD.Console.PrintMessage("MCP RPC server auto-start disabled.\n")
 
     def IsActive(self):
         return True
+
+
+_pending_spatial_comment_observer = None
+
+
+class _SpatialCommentSelectionObserver:
+    def __init__(self, command):
+        self.command = command
+
+    def addSelection(self, *args):
+        FreeCADGui.Selection.removeObserver(self)
+        global _pending_spatial_comment_observer
+        _pending_spatial_comment_observer = None
+        QtCore.QTimer.singleShot(0, self.command._show_comment_dialog)
+
+
+class AddSpatialCommentCommand:
+    def GetResources(self):
+        return {
+            "MenuText": "Add Spatial Comment",
+            "ToolTip": "Select geometry in the 3D view, then add MCP feedback for the LLM.",
+        }
+
+    def _dialog_parent(self):
+        return FreeCADGui.getMainWindow()
+
+    def _get_comment_text(self):
+        dialog = QtWidgets.QDialog(self._dialog_parent())
+        dialog.setWindowTitle("Add Spatial Comment")
+        dialog.setWindowModality(QtCore.Qt.WindowModal)
+        dialog.setSizeGripEnabled(True)
+        dialog.resize(420, 260)
+
+        layout = QtWidgets.QVBoxLayout(dialog)
+        layout.addWidget(QtWidgets.QLabel("Comment:"))
+        editor = QtWidgets.QPlainTextEdit(dialog)
+        layout.addWidget(editor)
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel,
+            QtCore.Qt.Horizontal,
+            dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        if dialog.exec_() != QtWidgets.QDialog.Accepted:
+            return None
+        return editor.toPlainText().strip()
+
+    def _show_comment_dialog(self):
+        doc = FreeCAD.ActiveDocument
+        if not doc:
+            QtWidgets.QMessageBox.warning(
+                self._dialog_parent(),
+                "Spatial Comment",
+                "Open or create a document first.",
+            )
+            return
+        text = self._get_comment_text()
+        if not text:
+            return
+        result = FreeCADRPC()._create_spatial_comment_gui(
+            doc.Name,
+            {"text": text, "author": "user"},
+        )
+        if result.get("success"):
+            FreeCAD.Console.PrintMessage(
+                f"Spatial comment saved to {result.get('sidecar_path')}\n"
+            )
+        else:
+            QtWidgets.QMessageBox.warning(
+                self._dialog_parent(),
+                "Spatial Comment",
+                result.get("error", "Unknown error"),
+            )
+
+    def Activated(self):
+        doc = FreeCAD.ActiveDocument
+        if not doc:
+            QtWidgets.QMessageBox.warning(
+                self._dialog_parent(),
+                "Spatial Comment",
+                "Open or create a document first.",
+            )
+            return
+        if FreeCADGui.Selection.getSelectionEx(doc.Name):
+            self._show_comment_dialog()
+            return
+
+        global _pending_spatial_comment_observer
+        if _pending_spatial_comment_observer is not None:
+            FreeCADGui.Selection.removeObserver(_pending_spatial_comment_observer)
+        _pending_spatial_comment_observer = _SpatialCommentSelectionObserver(self)
+        FreeCADGui.Selection.addObserver(_pending_spatial_comment_observer)
+        QtWidgets.QMessageBox.information(
+            self._dialog_parent(),
+            "Spatial Comment",
+            "Select a face, edge, vertex, object, or picked point to add a spatial comment.",
+        )
+
+    def IsActive(self):
+        return FreeCAD.ActiveDocument is not None
+
+
+class SyncSpatialCommentsCommand:
+    def GetResources(self):
+        return {
+            "MenuText": "Sync Spatial Comments",
+            "ToolTip": "Sync MCP comment markers with the sidecar JSON.",
+        }
+
+    def Activated(self):
+        doc = FreeCAD.ActiveDocument
+        if doc:
+            render_comment_markers(doc)
+
+    def IsActive(self):
+        return FreeCAD.ActiveDocument is not None
+
+
+class ConfirmSpatialCommentResolutionCommand:
+    def GetResources(self):
+        return {
+            "MenuText": "Confirm Comment Resolution",
+            "ToolTip": "Confirm a proposed MCP comment resolution.",
+        }
+
+    def Activated(self):
+        doc = FreeCAD.ActiveDocument
+        if not doc:
+            return
+        comments = comments_list_comments(doc, {"status": "resolution_proposed"})
+        if not comments:
+            QtWidgets.QMessageBox.information(
+                None, "Spatial Comments", "No proposed resolutions to confirm."
+            )
+            return
+        labels = [f"{c['id']} — {c.get('text', '')[:60]}" for c in comments]
+        label, ok = QtWidgets.QInputDialog.getItem(
+            None, "Confirm Resolution", "Comment:", labels, 0, False
+        )
+        if not ok:
+            return
+        comment_id = label.split(" — ", 1)[0]
+        selected = next(c for c in comments if c["id"] == comment_id)
+        note = selected.get("resolution_note") or "No resolution note supplied."
+        confirmed = QtWidgets.QMessageBox.question(
+            None,
+            "Confirm Resolution",
+            f"Comment:\n{selected.get('text', '')}\n\nProposed resolution:\n{note}\n\nMark this comment resolved?",
+        )
+        if confirmed != QtWidgets.QMessageBox.Yes:
+            return
+        result = FreeCADRPC()._confirm_spatial_comment_resolution_gui(
+            doc.Name, comment_id
+        )
+        if not result.get("success"):
+            QtWidgets.QMessageBox.warning(
+                None, "Spatial Comments", result.get("error", "Unknown error")
+            )
+
+    def IsActive(self):
+        return FreeCAD.ActiveDocument is not None
+
+
+class SpatialCommentMarkerDeleteObserver:
+    """Delete sidecar comments when their marker objects are deleted from the tree."""
+
+    def slotDeletedObject(self, obj):
+        if is_marker_delete_sync_suppressed():
+            return
+        comment_id = getattr(obj, "MCPCommentId", None)
+        if not comment_id:
+            return
+        doc = getattr(obj, "Document", None)
+        if doc is None:
+            return
+        try:
+            if comments_delete_comment(doc, comment_id):
+                FreeCAD.Console.PrintMessage(
+                    f"MCP spatial comment deleted from sidecar: {comment_id}\n"
+                )
+        except Exception as e:
+            FreeCAD.Console.PrintWarning(
+                f"Could not delete MCP spatial comment {comment_id} from sidecar: {e}\n"
+            )
+
+
+_spatial_comment_marker_delete_observer = SpatialCommentMarkerDeleteObserver()
+FreeCAD.addDocumentObserver(_spatial_comment_marker_delete_observer)
 
 
 FreeCADGui.addCommand("Start_RPC_Server", StartRPCServerCommand())
@@ -935,6 +1338,11 @@ FreeCADGui.addCommand("Stop_RPC_Server", StopRPCServerCommand())
 FreeCADGui.addCommand("Toggle_Auto_Start", ToggleAutoStartCommand())
 FreeCADGui.addCommand("Toggle_Remote_Connections", ToggleRemoteConnectionsCommand())
 FreeCADGui.addCommand("Configure_Allowed_IPs", ConfigureAllowedIPsCommand())
+FreeCADGui.addCommand("Add_Spatial_Comment", AddSpatialCommentCommand())
+FreeCADGui.addCommand("Sync_Spatial_Comments", SyncSpatialCommentsCommand())
+FreeCADGui.addCommand(
+    "Confirm_Spatial_Comment_Resolution", ConfirmSpatialCommentResolutionCommand()
+)
 
 
 def _sync_toggle_states():

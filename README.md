@@ -30,14 +30,15 @@ https://claude.ai/share/7b48fd60-68ba-46fb-bb21-2fbb17399b48
 ## Install addon
 
 FreeCAD Addon directory is
-* Windows: `%APPDATA%\FreeCAD\Mod\`
-* Mac:
-  * FreeCAD 1.1: `~/Library/Application\ Support/FreeCAD/v1-1/Mod/`
-  * FreeCAD 1.0: `~/Library/Application\ Support/FreeCAD/v1-0/Mod/`
-* Linux:
-  * Ubuntu: `~/.FreeCAD/Mod/` or `~/snap/freecad/common/Mod/` (if you install FreeCAD from snap)
-  * Debian: `~/.local/share/FreeCAD/Mod`
-  * Arch / CachyOS (FreeCAD 1.1 from `extra/freecad`): `~/.local/share/FreeCAD/v1-1/Mod/`
+
+- Windows: `%APPDATA%\FreeCAD\Mod\`
+- Mac:
+  - FreeCAD 1.1: `~/Library/Application\ Support/FreeCAD/v1-1/Mod/`
+  - FreeCAD 1.0: `~/Library/Application\ Support/FreeCAD/v1-0/Mod/`
+- Linux:
+  - Ubuntu: `~/.FreeCAD/Mod/` or `~/snap/freecad/common/Mod/` (if you install FreeCAD from snap)
+  - Debian: `~/.local/share/FreeCAD/Mod`
+  - Arch / CachyOS (FreeCAD 1.1 from `extra/freecad`): `~/.local/share/FreeCAD/v1-1/Mod/`
 
 Please put `addon/FreeCADMCP` directory to the addon directory.
 
@@ -76,6 +77,27 @@ The setting is saved to `freecad_mcp_settings.json` and persists across sessions
 
 You can disable it at any time by unchecking **Auto-Start Server** in the same menu.
 
+### Spatial feedback comments
+
+Use the FreeCAD MCP toolbar command **Add Spatial Comment** to select a point,
+object, face, edge, or vertex and write feedback for the LLM. Comments are stored
+in a sidecar JSON file next to the `.FCStd` file when possible. For unsaved
+documents, sidecars are stored under FreeCAD user data in `freecad_mcp_comments/`.
+
+New MCP tools:
+
+- `create_spatial_comment`
+- `list_spatial_comments`
+- `propose_spatial_comment_resolution`
+- `delete_spatial_comment`
+- `get_current_selection_anchor`
+
+FreeCAD UI commands:
+
+- **Add Spatial Comment**
+- **Sync Spatial Comments**
+- **Confirm Comment Resolution**
+
 ## Setting up Claude Desktop
 
 Pre-installation of the [uvx](https://docs.astral.sh/uv/guides/tools/) is required.
@@ -89,9 +111,7 @@ For user.
   "mcpServers": {
     "freecad": {
       "command": "uvx",
-      "args": [
-        "freecad-mcp"
-      ]
+      "args": ["freecad-mcp"]
     }
   }
 }
@@ -104,15 +124,11 @@ If you want to save token, you can set `only_text_feedback` to `true` and use on
   "mcpServers": {
     "freecad": {
       "command": "uvx",
-      "args": [
-        "freecad-mcp",
-        "--only-text-feedback"
-      ]
+      "args": ["freecad-mcp", "--only-text-feedback"]
     }
   }
 }
 ```
-
 
 For developer.
 First, you need clone this repository.
@@ -126,12 +142,7 @@ git clone https://github.com/neka-nat/freecad-mcp.git
   "mcpServers": {
     "freecad": {
       "command": "uv",
-      "args": [
-        "--directory",
-        "/path/to/freecad-mcp/",
-        "run",
-        "freecad-mcp"
-      ]
+      "args": ["--directory", "/path/to/freecad-mcp/", "run", "freecad-mcp"]
     }
   }
 }
@@ -163,10 +174,7 @@ Pass the `--host` flag with the IP address or hostname of the machine running Fr
   "mcpServers": {
     "freecad": {
       "command": "uvx",
-      "args": [
-        "freecad-mcp",
-        "--host", "192.168.1.100"
-      ]
+      "args": ["freecad-mcp", "--host", "192.168.1.100"]
     }
   }
 }
@@ -176,17 +184,17 @@ The `--host` value is validated on startup — it must be a valid IPv4/IPv6 addr
 
 ## Tools
 
-* `create_document`: Create a new document in FreeCAD.
-* `create_object`: Create a new object in FreeCAD.
-* `edit_object`: Edit an object in FreeCAD.
-* `delete_object`: Delete an object in FreeCAD.
-* `execute_code`: Execute arbitrary Python code in FreeCAD.
-* `insert_part_from_library`: Insert a part from the [parts library](https://github.com/FreeCAD/FreeCAD-library).
-* `get_view`: Get a screenshot of the active view.
-* `get_objects`: Get all objects in a document.
-* `get_object`: Get an object in a document.
-* `get_parts_list`: Get the list of parts in the [parts library](https://github.com/FreeCAD/FreeCAD-library).
-* `run_fem_analysis`: Run the CalculiX solver on an existing `Fem::FemAnalysis` and return summary results (max von Mises stress, max displacement, node count, working directory). Auto-creates a `SolverCcxTools` if the analysis has none. See [`examples/cantilever_fem.py`](examples/cantilever_fem.py) for an end-to-end usage example.
+- `create_document`: Create a new document in FreeCAD.
+- `create_object`: Create a new object in FreeCAD.
+- `edit_object`: Edit an object in FreeCAD.
+- `delete_object`: Delete an object in FreeCAD.
+- `execute_code`: Execute arbitrary Python code in FreeCAD.
+- `insert_part_from_library`: Insert a part from the [parts library](https://github.com/FreeCAD/FreeCAD-library).
+- `get_view`: Get a screenshot of the active view.
+- `get_objects`: Get all objects in a document.
+- `get_object`: Get an object in a document.
+- `get_parts_list`: Get the list of parts in the [parts library](https://github.com/FreeCAD/FreeCAD-library).
+- `run_fem_analysis`: Run the CalculiX solver on an existing `Fem::FemAnalysis` and return summary results (max von Mises stress, max displacement, node count, working directory). Auto-creates a `SolverCcxTools` if the analysis has none. See [`examples/cantilever_fem.py`](examples/cantilever_fem.py) for an end-to-end usage example.
 
 ## Contributors
 
