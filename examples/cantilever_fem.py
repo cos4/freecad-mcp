@@ -17,6 +17,7 @@ analytic — coarser-than-textbook because the default mesh is linear tets at
 order elements for closer convergence; that is out of scope for the smoke
 test, which only validates the pipeline end-to-end.
 """
+
 from __future__ import annotations
 
 import sys
@@ -49,9 +50,9 @@ F_N = 100.0
 
 def analytic():
     """Closed-form cantilever beam predictions for sanity checking."""
-    I = B * H**3 / 12.0  # mm^4, second moment of area
-    sigma_max_MPa = (F_N * L) * (H / 2) / I  # N/mm^2 = MPa
-    delta_tip_mm = (F_N * L**3) / (3 * (E_GPA * 1000.0) * I)  # mm
+    second_moment = B * H**3 / 12.0  # mm^4, second moment of area
+    sigma_max_MPa = (F_N * L) * (H / 2) / second_moment  # N/mm^2 = MPa
+    delta_tip_mm = (F_N * L**3) / (3 * (E_GPA * 1000.0) * second_moment)  # mm
     return sigma_max_MPa, delta_tip_mm
 
 
@@ -77,41 +78,61 @@ def main():
 
     call(server, "create_document", DOC)
 
-    call(server, "create_object", DOC, {
-        "Name": BEAM,
-        "Type": "Part::Box",
-        "Properties": {"Length": L, "Width": B, "Height": H},
-    })
+    call(
+        server,
+        "create_object",
+        DOC,
+        {
+            "Name": BEAM,
+            "Type": "Part::Box",
+            "Properties": {"Length": L, "Width": B, "Height": H},
+        },
+    )
 
-    call(server, "create_object", DOC, {
-        "Name": ANALYSIS,
-        "Type": "Fem::AnalysisPython",
-    })
+    call(
+        server,
+        "create_object",
+        DOC,
+        {
+            "Name": ANALYSIS,
+            "Type": "Fem::AnalysisPython",
+        },
+    )
 
-    call(server, "create_object", DOC, {
-        "Name": MATERIAL,
-        "Type": "Fem::MaterialCommon",
-        "Analysis": ANALYSIS,
-        "Properties": {
-            "Material": {
-                "Name": "Steel",
-                "Density": RHO,
-                "YoungsModulus": f"{E_GPA} GPa",
-                "PoissonRatio": str(NU),
+    call(
+        server,
+        "create_object",
+        DOC,
+        {
+            "Name": MATERIAL,
+            "Type": "Fem::MaterialCommon",
+            "Analysis": ANALYSIS,
+            "Properties": {
+                "Material": {
+                    "Name": "Steel",
+                    "Density": RHO,
+                    "YoungsModulus": f"{E_GPA} GPa",
+                    "PoissonRatio": str(NU),
+                },
             },
         },
-    })
+    )
 
-    call(server, "create_object", DOC, {
-        "Name": MESH,
-        "Type": "Fem::FemMeshGmsh",
-        "Analysis": ANALYSIS,
-        "Properties": {
-            "Shape": BEAM,
-            "CharacteristicLengthMax": 5.0,
-            "CharacteristicLengthMin": 1.0,
+    call(
+        server,
+        "create_object",
+        DOC,
+        {
+            "Name": MESH,
+            "Type": "Fem::FemMeshGmsh",
+            "Analysis": ANALYSIS,
+            "Properties": {
+                "Shape": BEAM,
+                "CharacteristicLengthMax": 5.0,
+                "CharacteristicLengthMin": 1.0,
+            },
         },
-    })
+    )
 
     # Resolve the fixed and loaded faces by their X centroid rather than
     # relying on Part::Box's face enumeration, which is not part of the
@@ -142,24 +163,36 @@ print(f"FIXED_FACE=Face{{fixed}} LOADED_FACE=Face{{loaded}}")
         elif token.startswith("LOADED_FACE="):
             loaded_face = token.split("=", 1)[1]
     if not fixed_face or not loaded_face or fixed_face == loaded_face:
-        print(f"FATAL: face resolution failed (fixed={fixed_face!r}, loaded={loaded_face!r}). "
-              f"execute_code output:\n{msg}")
+        print(
+            f"FATAL: face resolution failed (fixed={fixed_face!r}, loaded={loaded_face!r}). "
+            f"execute_code output:\n{msg}"
+        )
         sys.exit(3)
     print(f"resolved: fixed={fixed_face}  loaded={loaded_face}")
 
-    call(server, "create_object", DOC, {
-        "Name": FIXED,
-        "Type": "Fem::ConstraintFixed",
-        "Analysis": ANALYSIS,
-        "Properties": {"References": [(BEAM, fixed_face)]},
-    })
+    call(
+        server,
+        "create_object",
+        DOC,
+        {
+            "Name": FIXED,
+            "Type": "Fem::ConstraintFixed",
+            "Analysis": ANALYSIS,
+            "Properties": {"References": [(BEAM, fixed_face)]},
+        },
+    )
 
-    call(server, "create_object", DOC, {
-        "Name": LOAD,
-        "Type": "Fem::ConstraintForce",
-        "Analysis": ANALYSIS,
-        "Properties": {"References": [(BEAM, loaded_face)]},
-    })
+    call(
+        server,
+        "create_object",
+        DOC,
+        {
+            "Name": LOAD,
+            "Type": "Fem::ConstraintForce",
+            "Analysis": ANALYSIS,
+            "Properties": {"References": [(BEAM, loaded_face)]},
+        },
+    )
 
     # Force-magnitude and Direction for Fem::ConstraintForce can't be set via
     # the generic property setter: Force is a PropertyForce (needs a quantity
@@ -199,9 +232,13 @@ print(f"Force={{load.Force}}  DirectionVector={{load.DirectionVector}}")
 
     print("\n=== Comparison vs. Euler-Bernoulli beam theory ===")
     print(f"  σ_max  predicted (Mc/I)   : {sigma_pred:8.3f} MPa")
-    print(f"  σ_max  FEM (von Mises)    : {sigma_fem:8.3f} MPa  ratio {sigma_fem / sigma_pred:.2f}x")
+    print(
+        f"  σ_max  FEM (von Mises)    : {sigma_fem:8.3f} MPa  ratio {sigma_fem / sigma_pred:.2f}x"
+    )
     print(f"  δ_tip  predicted (FL³/3EI): {delta_pred:8.4f} mm")
-    print(f"  δ_tip  FEM                : {delta_fem:8.4f} mm  ratio {delta_fem / delta_pred:.2f}x")
+    print(
+        f"  δ_tip  FEM                : {delta_fem:8.4f} mm  ratio {delta_fem / delta_pred:.2f}x"
+    )
 
 
 if __name__ == "__main__":

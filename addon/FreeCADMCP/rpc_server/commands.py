@@ -1,0 +1,399 @@
+"""Qt Command classes for the MCP Addon workbench menu."""
+
+import FreeCAD
+import FreeCADGui
+from PySide import QtCore, QtWidgets
+
+from rpc_server.comments import (
+    delete_comment as comments_delete_comment,
+    is_marker_delete_sync_suppressed,
+    list_comments as comments_list_comments,
+    render_comment_markers,
+)
+from rpc_server.ip_filter import validate_allowed_ips
+from rpc_server.settings import load_settings, save_settings
+
+
+class StartRPCServerCommand:
+    def GetResources(self):
+        return {"MenuText": "Start RPC Server", "ToolTip": "Start RPC Server"}
+
+    def Activated(self):
+        from . import rpc_server  # late import: avoids circular at module load
+
+        msg = rpc_server.start_rpc_server()
+        FreeCAD.Console.PrintMessage(msg + "\n")
+
+    def IsActive(self):
+        return True
+
+
+class StopRPCServerCommand:
+    def GetResources(self):
+        return {"MenuText": "Stop RPC Server", "ToolTip": "Stop RPC Server"}
+
+    def Activated(self):
+        from . import rpc_server
+
+        msg = rpc_server.stop_rpc_server()
+        FreeCAD.Console.PrintMessage(msg + "\n")
+
+    def IsActive(self):
+        return True
+
+
+class ToggleRemoteConnectionsCommand:
+    def GetResources(self):
+        return {
+            "MenuText": "Remote Connections",
+            "ToolTip": "Enable or disable remote connections for the RPC server.",
+            "Checkable": True,
+        }
+
+    def Activated(self, checked=0):
+        from . import rpc_server
+
+        settings = load_settings()
+        settings["remote_enabled"] = bool(checked)
+        save_settings(settings)
+
+        if settings["remote_enabled"]:
+            allowed_ips = settings.get("allowed_ips", "127.0.0.1")
+            FreeCAD.Console.PrintMessage(
+                f"Remote connections enabled. Allowed IPs: {allowed_ips}\n"
+            )
+        else:
+            FreeCAD.Console.PrintMessage("Remote connections disabled.\n")
+
+        if rpc_server.rpc_server_instance:
+            FreeCAD.Console.PrintMessage(
+                "Restart the RPC server for changes to take effect.\n"
+            )
+
+    def IsActive(self):
+        return True
+
+
+class ConfigureAllowedIPsCommand:
+    def GetResources(self):
+        return {
+            "MenuText": "Configure Allowed IPs",
+            "ToolTip": "Set which IP addresses or subnets are allowed to connect to the RPC server.",
+        }
+
+    def Activated(self):
+        from . import rpc_server
+
+        settings = load_settings()
+        current_ips = settings.get("allowed_ips", "127.0.0.1")
+        text, ok = QtWidgets.QInputDialog.getText(
+            None,
+            "Allowed IP Addresses",
+            "Enter allowed IP addresses or subnets (comma-separated):\n"
+            "Examples: 127.0.0.1, 192.168.1.0/24, 10.0.0.5",
+            QtWidgets.QLineEdit.Normal,
+            current_ips,
+        )
+        if ok and text.strip():
+            valid, errors = validate_allowed_ips(text.strip())
+            if errors:
+                QtWidgets.QMessageBox.warning(
+                    None,
+                    "Invalid IP Configuration",
+                    "The following errors were found:\n\n"
+                    + "\n".join(f"• {e}" for e in errors)
+                    + (
+                        "\n\nOnly valid entries will be saved."
+                        if valid
+                        else "\n\nNo valid entries found. Settings not changed."
+                    ),
+                )
+            if not valid:
+                FreeCAD.Console.PrintWarning(
+                    "Allowed IPs not changed — no valid entries.\n"
+                )
+                return
+            normalised = ", ".join(valid)
+            settings["allowed_ips"] = normalised
+            save_settings(settings)
+            FreeCAD.Console.PrintMessage(f"Allowed IPs updated to: {normalised}\n")
+            if rpc_server.rpc_server_instance:
+                FreeCAD.Console.PrintMessage(
+                    "Restart the RPC server for changes to take effect.\n"
+                )
+        else:
+            FreeCAD.Console.PrintMessage("Allowed IPs not changed.\n")
+
+    def IsActive(self):
+        return True
+
+
+class ToggleAutoStartCommand:
+    def GetResources(self):
+        return {
+            "MenuText": "Auto-Start Server",
+            "ToolTip": "Automatically start the RPC server when FreeCAD launches.",
+            "Checkable": True,
+        }
+
+    def Activated(self, checked=0):
+        settings = load_settings()
+        settings["auto_start_rpc"] = bool(checked)
+        save_settings(settings)
+
+        if settings["auto_start_rpc"]:
+            FreeCAD.Console.PrintMessage(
+                "MCP RPC server will start automatically on next FreeCAD launch.\n"
+            )
+        else:
+            FreeCAD.Console.PrintMessage("MCP RPC server auto-start disabled.\n")
+
+    def IsActive(self):
+        return True
+
+
+_pending_spatial_comment_observer = None
+
+
+class _SpatialCommentSelectionObserver:
+    def __init__(self, command):
+        self.command = command
+
+    def addSelection(self, *args):
+        FreeCADGui.Selection.removeObserver(self)
+        global _pending_spatial_comment_observer
+        _pending_spatial_comment_observer = None
+        QtCore.QTimer.singleShot(0, self.command._show_comment_dialog)
+
+
+class AddSpatialCommentCommand:
+    def GetResources(self):
+        return {
+            "MenuText": "Add Spatial Comment",
+            "ToolTip": "Select geometry in the 3D view, then add MCP feedback for the LLM.",
+        }
+
+    def _dialog_parent(self):
+        return FreeCADGui.getMainWindow()
+
+    def _get_comment_text(self):
+        dialog = QtWidgets.QDialog(self._dialog_parent())
+        dialog.setWindowTitle("Add Spatial Comment")
+        dialog.setWindowModality(QtCore.Qt.WindowModal)
+        dialog.setSizeGripEnabled(True)
+        dialog.resize(420, 260)
+
+        layout = QtWidgets.QVBoxLayout(dialog)
+        layout.addWidget(QtWidgets.QLabel("Comment:"))
+        editor = QtWidgets.QPlainTextEdit(dialog)
+        layout.addWidget(editor)
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel,
+            QtCore.Qt.Horizontal,
+            dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        if dialog.exec_() != QtWidgets.QDialog.Accepted:
+            return None
+        return editor.toPlainText().strip()
+
+    def _show_comment_dialog(self):
+        from .rpc_server import FreeCADRPC
+
+        doc = FreeCAD.ActiveDocument
+        if not doc:
+            QtWidgets.QMessageBox.warning(
+                self._dialog_parent(),
+                "Spatial Comment",
+                "Open or create a document first.",
+            )
+            return
+        text = self._get_comment_text()
+        if not text:
+            return
+        result = FreeCADRPC()._create_spatial_comment_gui(
+            doc.Name,
+            {"text": text, "author": "user"},
+        )
+        if result.get("success"):
+            FreeCAD.Console.PrintMessage(
+                f"Spatial comment saved to {result.get('sidecar_path')}\n"
+            )
+        else:
+            QtWidgets.QMessageBox.warning(
+                self._dialog_parent(),
+                "Spatial Comment",
+                result.get("error", "Unknown error"),
+            )
+
+    def Activated(self):
+        doc = FreeCAD.ActiveDocument
+        if not doc:
+            QtWidgets.QMessageBox.warning(
+                self._dialog_parent(),
+                "Spatial Comment",
+                "Open or create a document first.",
+            )
+            return
+        if FreeCADGui.Selection.getSelectionEx(doc.Name):
+            self._show_comment_dialog()
+            return
+
+        global _pending_spatial_comment_observer
+        if _pending_spatial_comment_observer is not None:
+            FreeCADGui.Selection.removeObserver(_pending_spatial_comment_observer)
+        _pending_spatial_comment_observer = _SpatialCommentSelectionObserver(self)
+        FreeCADGui.Selection.addObserver(_pending_spatial_comment_observer)
+        QtWidgets.QMessageBox.information(
+            self._dialog_parent(),
+            "Spatial Comment",
+            "Select a face, edge, vertex, object, or picked point to add a spatial comment.",
+        )
+
+    def IsActive(self):
+        return FreeCAD.ActiveDocument is not None
+
+
+class SyncSpatialCommentsCommand:
+    def GetResources(self):
+        return {
+            "MenuText": "Sync Spatial Comments",
+            "ToolTip": "Sync MCP comment markers with the sidecar JSON.",
+        }
+
+    def Activated(self):
+        doc = FreeCAD.ActiveDocument
+        if doc:
+            render_comment_markers(doc)
+
+    def IsActive(self):
+        return FreeCAD.ActiveDocument is not None
+
+
+class ConfirmSpatialCommentResolutionCommand:
+    def GetResources(self):
+        return {
+            "MenuText": "Confirm Comment Resolution",
+            "ToolTip": "Confirm a proposed MCP comment resolution.",
+        }
+
+    def Activated(self):
+        from .rpc_server import FreeCADRPC
+
+        doc = FreeCAD.ActiveDocument
+        if not doc:
+            return
+        comments = comments_list_comments(doc, {"status": "resolution_proposed"})
+        if not comments:
+            QtWidgets.QMessageBox.information(
+                None, "Spatial Comments", "No proposed resolutions to confirm."
+            )
+            return
+        labels = [f"{c['id']} — {c.get('text', '')[:60]}" for c in comments]
+        label, ok = QtWidgets.QInputDialog.getItem(
+            None, "Confirm Resolution", "Comment:", labels, 0, False
+        )
+        if not ok:
+            return
+        comment_id = label.split(" — ", 1)[0]
+        selected = next(c for c in comments if c["id"] == comment_id)
+        note = selected.get("resolution_note") or "No resolution note supplied."
+        confirmed = QtWidgets.QMessageBox.question(
+            None,
+            "Confirm Resolution",
+            f"Comment:\n{selected.get('text', '')}\n\n"
+            f"Proposed resolution:\n{note}\n\nMark this comment resolved?",
+        )
+        if confirmed != QtWidgets.QMessageBox.Yes:
+            return
+        result = FreeCADRPC()._confirm_spatial_comment_resolution_gui(
+            doc.Name, comment_id
+        )
+        if not result.get("success"):
+            QtWidgets.QMessageBox.warning(
+                None, "Spatial Comments", result.get("error", "Unknown error")
+            )
+
+    def IsActive(self):
+        return FreeCAD.ActiveDocument is not None
+
+
+class SpatialCommentMarkerDeleteObserver:
+    """Delete sidecar comments when their marker objects are deleted from the tree."""
+
+    def slotDeletedObject(self, obj):
+        if is_marker_delete_sync_suppressed():
+            return
+        comment_id = getattr(obj, "MCPCommentId", None)
+        if not comment_id:
+            return
+        doc = getattr(obj, "Document", None)
+        if doc is None:
+            return
+        try:
+            if comments_delete_comment(doc, comment_id):
+                FreeCAD.Console.PrintMessage(
+                    f"MCP spatial comment deleted from sidecar: {comment_id}\n"
+                )
+        except Exception as e:
+            FreeCAD.Console.PrintWarning(
+                f"Could not delete MCP spatial comment {comment_id} from sidecar: {e}\n"
+            )
+
+
+_spatial_comment_marker_delete_observer = SpatialCommentMarkerDeleteObserver()
+FreeCAD.addDocumentObserver(_spatial_comment_marker_delete_observer)
+
+
+def register_commands() -> None:
+    FreeCADGui.addCommand("Start_RPC_Server", StartRPCServerCommand())
+    FreeCADGui.addCommand("Stop_RPC_Server", StopRPCServerCommand())
+    FreeCADGui.addCommand("Toggle_Auto_Start", ToggleAutoStartCommand())
+    FreeCADGui.addCommand("Toggle_Remote_Connections", ToggleRemoteConnectionsCommand())
+    FreeCADGui.addCommand("Configure_Allowed_IPs", ConfigureAllowedIPsCommand())
+    FreeCADGui.addCommand("Add_Spatial_Comment", AddSpatialCommentCommand())
+    FreeCADGui.addCommand("Sync_Spatial_Comments", SyncSpatialCommentsCommand())
+    FreeCADGui.addCommand(
+        "Confirm_Spatial_Comment_Resolution",
+        ConfirmSpatialCommentResolutionCommand(),
+    )
+
+
+# Map command objectName -> settings key. Matching on objectName rather than
+# the localized menu text keeps this working under translation.
+_TOGGLE_COMMANDS = {
+    "Toggle_Remote_Connections": "remote_enabled",
+    "Toggle_Auto_Start": "auto_start_rpc",
+}
+_SYNC_MAX_RETRIES = 10  # ~20 s at 2 s/retry before giving up
+
+
+def _sync_toggle_states(retries_left: int = _SYNC_MAX_RETRIES) -> None:
+    """Sync checkable menu items with saved settings on startup.
+
+    The menu actions are created asynchronously, so retry a bounded number of
+    times until they exist rather than polling forever.
+    """
+    try:
+        settings = load_settings()
+        main_window = FreeCADGui.getMainWindow()
+        found = 0
+        for action in main_window.findChildren(QtWidgets.QAction):
+            key = _TOGGLE_COMMANDS.get(action.objectName())
+            if key is not None:
+                action.setChecked(bool(settings.get(key, False)))
+                found += 1
+        if found == len(_TOGGLE_COMMANDS):
+            return
+    except Exception:
+        pass
+    if retries_left > 0:
+        QtCore.QTimer.singleShot(2000, lambda: _sync_toggle_states(retries_left - 1))
+
+
+def schedule_toggle_sync() -> None:
+    QtCore.QTimer.singleShot(2000, _sync_toggle_states)

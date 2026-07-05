@@ -20,4 +20,7 @@ def add_screenshot_if_available(
 ) -> ToolResponse:
     if only_text_feedback or screenshot is None:
         return response
-    return [*response, ImageContent(type="image", data=screenshot, mimeType="image/png")]
+    return [
+        *response,
+        ImageContent(type="image", data=screenshot, mimeType="image/png"),
+    ]

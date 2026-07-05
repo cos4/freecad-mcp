@@ -14,6 +14,7 @@ from .operations import (
     delete_object_operation,
     delete_spatial_comment_operation,
     edit_object_operation,
+    execute_code_async_operation,
     execute_code_operation,
     get_current_selection_anchor_operation,
     get_object_operation,
@@ -24,6 +25,7 @@ from .operations import (
     list_documents_operation,
     list_spatial_comments_operation,
     propose_spatial_comment_resolution_operation,
+    reload_document_operation,
     run_fem_analysis_operation,
 )
 from .prompt_text import ASSET_CREATION_STRATEGY
@@ -31,9 +33,10 @@ from .server_state import ServerState
 
 
 logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    level=logging.WARNING, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger("FreeCADMCPserver")
+logger.setLevel(logging.INFO)
 
 state = ServerState()
 
@@ -274,6 +277,45 @@ def delete_object(
 
 
 @mcp.tool()
+def execute_code_async(ctx: Context, code: str) -> list[TextContent]:
+    """Execute Python code in FreeCAD without waiting for completion.
+
+    Use this ONLY for long-running background computations that do NOT touch the
+    FreeCAD GUI or mutate the FreeCAD document tree directly.
+
+    This tool runs the submitted code in a background thread and returns
+    immediately. Because it does not run on FreeCAD's main GUI thread, the code
+    must NOT call FreeCADGui APIs, manipulate the active view or selection, create
+    or edit document objects, change object properties, call doc.recompute(), or
+    save documents.
+
+    For code that touches FreeCAD documents, document objects, FreeCADGui, the
+    active view, selection, recompute, or save operations, use execute_code instead.
+    execute_code runs on the FreeCAD GUI thread and is the safe default for normal
+    FreeCAD automation.
+
+    Use execute_code_async only for background-safe work such as long-running
+    pure OCCT geometry calculations (e.g. fuse/cut/loft on already-fetched shapes)
+    or other CPU-bound computations that do not interact with the document or GUI.
+
+    Typical usage pattern:
+    1. Fetch shapes into local variables first (via execute_code on the GUI thread).
+    2. Store intermediate results in a module-level Python variable (not in the
+       FreeCAD document) so execute_code can read them later.
+    3. Run the heavy computation via execute_code_async.
+    4. After the expected computation time has elapsed, apply results to the
+       document via execute_code (which runs on the GUI thread).
+
+    Args:
+        code: Background-safe Python code to execute.
+
+    Returns:
+        A message confirming that background execution has started.
+    """
+    return execute_code_async_operation(get_freecad_connection(), code)
+
+
+@mcp.tool()
 def execute_code(ctx: Context, code: str) -> list[TextContent | ImageContent]:
     """Execute arbitrary Python code in FreeCAD.
 
@@ -393,6 +435,35 @@ def get_object(
 def get_parts_list(ctx: Context) -> list[TextContent]:
     """Get the list of parts in the parts library addon."""
     return get_parts_list_operation(get_freecad_connection())
+
+
+@mcp.tool()
+def reload_document(ctx: Context, doc_name: str) -> list[TextContent]:
+    """Close and re-open a document to pick up external file changes.
+
+    Use this AFTER the document's .FCStd file has been modified by
+    something outside of FreeCAD's GUI process — for example, a
+    headless `freecadcmd` script that edited and saved the file. The
+    open GUI document is otherwise unaware of on-disk changes; this
+    tool closes the stale in-memory copy and reopens the file from
+    disk so the GUI shows current geometry.
+
+    Args:
+        doc_name: The name of the open document to reload. Must match
+            the name shown by ``list_documents``.
+
+    Returns:
+        A message confirming the document was reloaded, or describing
+        the failure (document not loaded, no associated file, etc).
+
+    Examples:
+        ```json
+        {
+            "doc_name": "chassis"
+        }
+        ```
+    """
+    return reload_document_operation(get_freecad_connection(), doc_name)
 
 
 @mcp.tool()

@@ -5,6 +5,7 @@ from .core import (
     delete_object_operation,
     delete_spatial_comment_operation,
     edit_object_operation,
+    execute_code_async_operation,
     execute_code_operation,
     get_current_selection_anchor_operation,
     get_object_operation,
@@ -15,6 +16,7 @@ from .core import (
     list_documents_operation,
     list_spatial_comments_operation,
     propose_spatial_comment_resolution_operation,
+    reload_document_operation,
     run_fem_analysis_operation,
 )
 
@@ -25,6 +27,7 @@ __all__ = [
     "delete_object_operation",
     "delete_spatial_comment_operation",
     "edit_object_operation",
+    "execute_code_async_operation",
     "execute_code_operation",
     "get_current_selection_anchor_operation",
     "get_object_operation",
@@ -35,5 +38,6 @@ __all__ = [
     "list_documents_operation",
     "list_spatial_comments_operation",
     "propose_spatial_comment_resolution_operation",
+    "reload_document_operation",
     "run_fem_analysis_operation",
 ]
