@@ -50,7 +50,10 @@ class FreeCADMCPAddonWorkbench(_WorkbenchBase):
         pass
 
     def ContextMenu(self, recipient):
-        pass
+        self.appendContextMenu(
+            "Spatial Comment",
+            ["Edit_Spatial_Comment", "Confirm_Spatial_Comment_Resolution"],
+        )
 
     def GetClassName(self):
         return "Gui::PythonWorkbench"

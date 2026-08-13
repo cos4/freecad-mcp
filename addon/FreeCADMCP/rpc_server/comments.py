@@ -360,16 +360,41 @@ def delete_comment(doc: Any, comment_id: str) -> bool:
     return len(store["comments"]) != before
 
 
+def _detach_from_external_parents(
+    obj: Any, allowed_parents: tuple[Any, ...] = ()
+) -> None:
+    """Keep comment marker objects out of active Parts/Bodies in the tree."""
+    for parent in list(getattr(obj, "InList", [])):
+        if parent in allowed_parents:
+            continue
+        remove_object = getattr(parent, "removeObject", None)
+        if not callable(remove_object):
+            continue
+        try:
+            remove_object(obj)
+        except (AttributeError, TypeError, ValueError, RuntimeError) as e:
+            FreeCAD.Console.PrintWarning(
+                f"Could not detach MCP comment marker from {parent.Name}: {e}\n"
+            )
+
+
 def _marker_group(doc: Any) -> Any:
     group = doc.getObject("MCP_Comment_Markers")
     if group is None:
         group = doc.addObject("App::DocumentObjectGroup", "MCP_Comment_Markers")
+    _detach_from_external_parents(group)
     return group
 
 
 def _comment_position(comment: dict[str, Any]) -> dict[str, float] | None:
     anchor = comment.get("anchor", {})
     return anchor.get("position") or anchor.get("geometry_signature", {}).get("center")
+
+
+def _marker_color(comment: dict[str, Any]) -> tuple[float, float, float, float]:
+    if comment.get("status") == "resolution_proposed":
+        return (0.0, 0.75, 0.2, 1.0)
+    return (1.0, 0.7, 0.0, 1.0)
 
 
 def render_comment_markers(doc: Any) -> dict[str, Any]:
@@ -392,6 +417,7 @@ def render_comment_markers(doc: Any) -> dict[str, Any]:
             "Part::Sphere",
             f"MCP_Comment_{comment['id'].replace('-', '_')[:16]}",
         )
+        _detach_from_external_parents(marker)
         marker.Radius = 1.5
         marker.Placement.Base = FreeCAD.Vector(
             position["x"], position["y"], position["z"]
@@ -402,9 +428,10 @@ def render_comment_markers(doc: Any) -> dict[str, Any]:
         marker.MCPCommentId = comment["id"]
         marker.Label = f"MCP Comment: {comment.get('text', '')[:40]}"
         if hasattr(marker, "ViewObject") and marker.ViewObject:
-            marker.ViewObject.ShapeColor = (1.0, 0.7, 0.0, 1.0)
+            marker.ViewObject.ShapeColor = _marker_color(comment)
             marker.ViewObject.Transparency = 20
         group.addObject(marker)
+        _detach_from_external_parents(marker, (group,))
         marker_count += 1
 
     doc.recompute()
