@@ -176,9 +176,9 @@ class AddSpatialCommentCommand:
     def _dialog_parent(self):
         return FreeCADGui.getMainWindow()
 
-    def _get_comment_text(self):
+    def _get_comment_text(self, title="Add Spatial Comment", initial_text=""):
         dialog = QtWidgets.QDialog(self._dialog_parent())
-        dialog.setWindowTitle("Add Spatial Comment")
+        dialog.setWindowTitle(title)
         dialog.setWindowModality(QtCore.Qt.WindowModal)
         dialog.setSizeGripEnabled(True)
         dialog.resize(420, 260)
@@ -186,6 +186,7 @@ class AddSpatialCommentCommand:
         layout = QtWidgets.QVBoxLayout(dialog)
         layout.addWidget(QtWidgets.QLabel("Comment:"))
         editor = QtWidgets.QPlainTextEdit(dialog)
+        editor.setPlainText(initial_text)
         layout.addWidget(editor)
 
         buttons = QtWidgets.QDialogButtonBox(
@@ -274,6 +275,82 @@ class SyncSpatialCommentsCommand:
         return FreeCAD.ActiveDocument is not None
 
 
+class EditSpatialCommentCommand:
+    def GetResources(self):
+        return {
+            "MenuText": "Edit Spatial Comment",
+            "ToolTip": "Edit the text of an unresolved MCP spatial comment.",
+        }
+
+    def _dialog_parent(self):
+        return FreeCADGui.getMainWindow()
+
+    def _get_updated_comment_text(self, current_text):
+        command = AddSpatialCommentCommand()
+        command._dialog_parent = self._dialog_parent
+        return command._get_comment_text("Edit Spatial Comment", current_text)
+
+    def Activated(self):
+        from .rpc_server import FreeCADRPC
+
+        doc = FreeCAD.ActiveDocument
+        if not doc:
+            QtWidgets.QMessageBox.warning(
+                self._dialog_parent(),
+                "Spatial Comments",
+                "Open or create a document first.",
+            )
+            return
+
+        comments = comments_list_comments(doc, {"include_resolved": False})
+        if not comments:
+            QtWidgets.QMessageBox.information(
+                self._dialog_parent(),
+                "Spatial Comments",
+                "No unresolved spatial comments to edit.",
+            )
+            return
+
+        labels = [
+            f"{c['id']} — [{c.get('status', 'open')}] {c.get('text', '')[:60]}"
+            for c in comments
+        ]
+        label, ok = QtWidgets.QInputDialog.getItem(
+            self._dialog_parent(), "Edit Spatial Comment", "Comment:", labels, 0, False
+        )
+        if not ok:
+            return
+        comment_id = label.split(" — ", 1)[0]
+        selected = next(c for c in comments if c["id"] == comment_id)
+        new_text = self._get_updated_comment_text(selected.get("text", ""))
+        if new_text is None:
+            return
+        if not new_text:
+            QtWidgets.QMessageBox.warning(
+                self._dialog_parent(),
+                "Spatial Comments",
+                "Comment text cannot be empty.",
+            )
+            return
+        if new_text == selected.get("text", ""):
+            return
+
+        result = FreeCADRPC()._update_spatial_comment_gui(
+            doc.Name, comment_id, {"text": new_text}
+        )
+        if result.get("success"):
+            FreeCAD.Console.PrintMessage(f"MCP spatial comment updated: {comment_id}\n")
+        else:
+            QtWidgets.QMessageBox.warning(
+                self._dialog_parent(),
+                "Spatial Comments",
+                result.get("error", "Unknown error"),
+            )
+
+    def IsActive(self):
+        return FreeCAD.ActiveDocument is not None
+
+
 class ConfirmSpatialCommentResolutionCommand:
     def GetResources(self):
         return {
@@ -356,6 +433,7 @@ def register_commands() -> None:
     FreeCADGui.addCommand("Toggle_Remote_Connections", ToggleRemoteConnectionsCommand())
     FreeCADGui.addCommand("Configure_Allowed_IPs", ConfigureAllowedIPsCommand())
     FreeCADGui.addCommand("Add_Spatial_Comment", AddSpatialCommentCommand())
+    FreeCADGui.addCommand("Edit_Spatial_Comment", EditSpatialCommentCommand())
     FreeCADGui.addCommand("Sync_Spatial_Comments", SyncSpatialCommentsCommand())
     FreeCADGui.addCommand(
         "Confirm_Spatial_Comment_Resolution",

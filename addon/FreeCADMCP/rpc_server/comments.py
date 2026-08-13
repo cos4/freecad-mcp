@@ -4,7 +4,7 @@ import json
 import os
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import FreeCAD
@@ -36,7 +36,7 @@ def is_marker_delete_sync_suppressed() -> bool:
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def sidecar_path_for_doc(doc: Any) -> str:
@@ -65,9 +65,9 @@ def load_comment_store(doc: Any) -> dict[str, Any]:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         if not isinstance(data, dict) or not isinstance(data.get("comments"), list):
-            raise ValueError("sidecar must be a JSON object with a comments list")
+            raise TypeError("sidecar must be a JSON object with a comments list")
         return data
-    except (OSError, json.JSONDecodeError, ValueError) as e:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
         corrupt_path = path + ".corrupt"
         try:
             os.replace(path, corrupt_path)
@@ -119,10 +119,10 @@ def _face_normal(face: Any) -> dict[str, float] | None:
         center = face.CenterOfMass
         u, v = face.Surface.parameter(center)
         return _vec(face.normalAt(u, v))
-    except Exception:
+    except (AttributeError, TypeError, ValueError, RuntimeError):
         try:
             return _vec(face.normalAt(0, 0))
-        except Exception:
+        except (AttributeError, TypeError, ValueError, RuntimeError):
             return None
 
 
@@ -131,11 +131,27 @@ def _edge_tangent(edge: Any) -> dict[str, float] | None:
         return None
     try:
         return _vec(edge.tangentAt(getattr(edge, "FirstParameter", 0)))
-    except Exception:
+    except (AttributeError, TypeError, ValueError, RuntimeError):
         try:
             return _vec(edge.tangentAt(0))
-        except Exception:
+        except (AttributeError, TypeError, ValueError, RuntimeError):
             return None
+
+
+def _object_anchor_position(obj: Any) -> dict[str, float] | None:
+    """Return a stable fallback marker position for object-level comments."""
+    bound_box = getattr(getattr(obj, "Shape", None), "BoundBox", None)
+    for candidate in (
+        getattr(bound_box, "Center", None),
+        getattr(getattr(obj, "Placement", None), "Base", None),
+    ):
+        if candidate is None:
+            continue
+        try:
+            return _vec(candidate)
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return None
 
 
 def build_geometry_signature(
@@ -154,7 +170,10 @@ def build_geometry_signature(
         "tangent": None,
         "measure": None,
     }
-    if not subelement or not hasattr(obj, "Shape"):
+    if not subelement:
+        signature["center"] = _object_anchor_position(obj)
+        return signature
+    if not hasattr(obj, "Shape"):
         return signature
 
     try:
@@ -169,7 +188,7 @@ def build_geometry_signature(
             signature["measure"] = float(getattr(element, "Length", 0.0))
         elif subelement.startswith("Vertex"):
             signature["center"] = _vec(element.Point)
-    except Exception as e:
+    except (AttributeError, TypeError, ValueError, RuntimeError) as e:
         signature["signature_error"] = str(e)
     return signature
 
@@ -190,7 +209,7 @@ def _enrich_anchor(doc: Any, anchor: dict[str, Any]) -> dict[str, Any]:
         obj, anchor.get("subelement"), anchor.get("position")
     )
     anchor.setdefault("geometry_signature", signature)
-    if anchor.get("subelement") and not anchor.get("position"):
+    if not anchor.get("position"):
         anchor["position"] = signature.get("center")
     if anchor.get("subelement"):
         anchor["type"] = "subelement"
@@ -359,7 +378,7 @@ def render_comment_markers(doc: Any) -> dict[str, Any]:
         for child in list(getattr(group, "Group", [])):
             try:
                 doc.removeObject(child.Name)
-            except Exception as e:
+            except (AttributeError, TypeError, ValueError, RuntimeError) as e:
                 FreeCAD.Console.PrintWarning(
                     f"Could not remove old MCP comment marker {child.Name}: {e}\n"
                 )

@@ -36,6 +36,7 @@ class FreeCADMCPAddonWorkbench(_WorkbenchBase):
             "Toggle_Remote_Connections",
             "Configure_Allowed_IPs",
             "Add_Spatial_Comment",
+            "Edit_Spatial_Comment",
             "Sync_Spatial_Comments",
             "Confirm_Spatial_Comment_Resolution",
         ]
